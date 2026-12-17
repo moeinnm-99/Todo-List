@@ -1,0 +1,42 @@
+name: Daily README
+on:
+  schedule:
+    - cron: '31 5 * * *'
+  workflow_dispatch:
+  push:
+    branches: ['main']
+    paths: ['.github/workflows/daily-readme.yml']
+permissions:
+  contents: write
+concurrency: daily-readme
+jobs:
+  append:
+    if: github.repository == 'moeinnm-99/Todo-List' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const {owner, repo} = context.repo
+            const target = {owner, repo, path: 'README.md'}
+            const branch = context.payload.repository.default_branch
+            const api = github.rest.repos
+            const {data: file} = await api.getContent({...target, ref: branch})
+            if (file.type !== 'file' || file.encoding !== 'base64' || file.path !== target.path) {
+              throw Error('Expected a regular README.md')
+            }
+            const before = Buffer.from(file.content, 'base64')
+            if (before.length !== file.size) throw Error('Incomplete file')
+            const now = new Date()
+            const day = now.toISOString().slice(0, 10)
+            const message = 'Append daily A ' + day
+            const {data: recent} = await api.listCommits({...target, sha: branch, since: day + 'T00:00:00Z'})
+            if (recent.some(c => c.commit.message === message)) return core.info('Already updated today')
+            if (Math.floor(now.getTime() / 86400000) % 3 !== 0) return core.info('README verified. Outside scheduled rotation.')
+            const eol = before.subarray(-2).toString() === '\r\n' ? '\r\n' : '\n'
+            const prefix = before.length && before.at(-1) !== 10 ? eol : ''
+            const content = Buffer.concat([before, Buffer.from(prefix + 'A' + eol)]).toString('base64')
+            const author = {name: owner, email: owner + '@users.noreply.github.com'}
+            await api.createOrUpdateFileContents({...target, branch, message, content, author, sha: file.sha})
+            core.info('Appended A to README.md')
